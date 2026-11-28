@@ -34,8 +34,8 @@ It's small on purpose: about 1,100 lines of commented Python across a handful of
 
 ## How a run flows
 
-1. `factory` runs `prepare_environment`. The first time, it creates a sandbox, runs [`sandbox/setup.sh`](sandbox/setup.sh) to install the OpenHands SDK, and saves a filesystem snapshot named after a hash of that script and the pinned versions. Later runs find the snapshot and skip this.
-2. `run_agent` creates a sandbox from the snapshot with an egress allow-list and the LLM key in its environment. It copies in [`sandbox/runner.py`](sandbox/runner.py) and a `job.json`, then runs the runner and streams its output into the task logs.
+1. `factory` runs `prepare_environment`. The first time, it creates a sandbox, runs [`sandbox/setup.sh`](sandbox/setup.sh) to install the OpenHands SDK, and saves a filesystem snapshot named after a hash of that script and the pinned versions. Later runs find the snapshot and skip this. It also creates (or updates) a sandbox-group credential that injects `LLM_API_KEY` into HTTPS requests to the LLM host.
+2. `run_agent` creates a sandbox from the snapshot with an egress allow-list. The LLM key is not in the sandbox environment. It copies in [`sandbox/runner.py`](sandbox/runner.py) and a `job.json`, then runs the runner and streams its output into the task logs.
 3. Inside the sandbox, the runner clones the repo, builds an OpenHands `LLM`, calls `get_default_agent(llm, cli_mode=True)`, starts a `Conversation` on the checkout, sends the task, and calls `run()`. When the agent finishes, the runner writes `git diff` against the base commit and a summary JSON with the status, final message, cost and tokens.
 4. `run_agent` copies both files out with `copy_from` and terminates the sandbox.
 5. `verify` creates a fresh sandbox with no secrets, clones the base branch, applies the diff, and runs the issue's `verify` command.
@@ -48,9 +48,10 @@ It's small on purpose: about 1,100 lines of commented Python across a handful of
 | --- | --- | --- | --- |
 | `RENDER_API_KEY`, `RENDER_WORKSPACE_ID` | Creates and drives sandboxes | Never | Never |
 | `GITHUB_TOKEN` | Pushes branches, opens PRs (`open_pr` only) | Never | Never |
-| `LLM_API_KEY` | Passed through | Yes. The agent can read it. | Never |
+| `LLM_API_KEY` | Held here, brokered onto requests to the LLM host | Never, by default. Yes if `LLM_KEY_IN_SANDBOX=true`. | Never |
 
-- **Phase 1 puts the LLM key in the sandbox.** The OpenHands agent loop runs in the sandbox, so its LLM client needs the key there. Use a key dedicated to this workload, with a spend limit at the provider. `MAX_BUDGET_USD` also caps each attempt through OpenHands' `max_budget_per_run`.
+- **The LLM key stays on the host by default.** `prepare_environment` creates a credential on the sandbox group (`sandboxes.credentials` in the Render SDK 1.11). When a sandbox makes an HTTPS request to the LLM host, Render injects the key into the request, and the API never returns the secret value. The sandbox env does not contain `LLM_API_KEY`. Use a key dedicated to this workload, with a spend limit at the provider. `MAX_BUDGET_USD` also caps each attempt through OpenHands' `max_budget_per_run`. Creating or changing the credential needs a workspace admin, and your Render API key needs permission to manage sandbox credentials.
+- **Fallback: `LLM_KEY_IN_SANDBOX=true`.** Use this only if brokering can't cover your provider (an unknown model string and no `LLM_BASE_URL`) or the credentials API isn't available in the workspace. The error message tells you to set the flag; the tasks will not fall back on their own. In this mode the agent can read the key, as in the original Phase 1 design.
 - **The agent can't push.** It has no GitHub credentials, so it can clone public repos and nothing more. For a private repo, set `"private": true` on the issue: the host clones it with its token and copies in a checkout that holds no credentials.
 - **Egress is an allow-list.** Agent sandboxes reach `github.com`, `codeload.github.com`, the LLM provider's API host, `pypi.org`, `files.pythonhosted.org` and `registry.npmjs.org`. Add more with `EXTRA_EGRESS_HOSTS`. The LLM host comes from `LLM_MODEL`, or from `LLM_BASE_URL` when you use a gateway.
 - **Verification is out of the agent's reach.** Tests run in a separate sandbox from a clean checkout plus the diff. The agent can't edit the verify command or see that sandbox. It can still change the tests themselves, so review test changes in the PR.
@@ -60,7 +61,10 @@ It's small on purpose: about 1,100 lines of commented Python across a handful of
 
 ### Residual risks
 
-- **Exfiltration through an allowed host.** A prompt-injected agent could send the LLM key or repository contents to any host on the allow-list that accepts writes without auth. The list is short for that reason. Keep it short.
+- **Credential brokering has not been verified against a live workspace.** Public Render docs still say brokering is not generally available, even though the `render` 1.11 SDK exposes `sandboxes.credentials`. Whether injection overwrites a header LiteLLM already set (it sends a non-secret placeholder, because it will not issue a request with `api_key=None`) is unverified. If a run fails with an auth error from the provider, set `LLM_KEY_IN_SANDBOX=true` and tell us what you saw.
+- **Credentials apply to the whole sandbox group.** Any sandbox in that group that can reach the LLM host gets the key injected into matching requests. Verify sandboxes can't reach it (egress). If the workspace runs other sandbox workloads, set `SANDBOX_GROUP_ID` to a group you use only for this project.
+- **The agent can still spend the key and send repo contents to the LLM provider.** It can't read the key, so it can't paste it to another allowed host, but a prompt-injected agent can still call the provider and include repository files in the prompt.
+- **Exfiltration of repository contents through an allowed host.** A prompt-injected agent could send file contents to any host on the allow-list that accepts writes without auth. The list is short for that reason. Keep it short.
 - **Prompt injection from the repo.** The agent reads issues, code and dependency output. Treat its diff as untrusted until a human reviews the PR.
 - **Snapshot builds use open egress.** `setup.sh` needs Debian mirrors, the Python download and PyPI, so the build sandbox has `allow-all`. It runs only this repo's script, with no agent and no secrets.
 
@@ -69,7 +73,7 @@ It's small on purpose: about 1,100 lines of commented Python across a handful of
 You need:
 
 - A Render workspace with [Sandboxes](https://render.com/docs/sandboxes) enabled, a Render API key and your workspace ID (`tea-...`)
-- An LLM provider key. The default model is `anthropic/claude-sonnet-5`. Any [LiteLLM model string](https://docs.litellm.ai/docs/providers) works.
+- An LLM provider key. The default model is `anthropic/claude-sonnet-5`. Any [LiteLLM model string](https://docs.litellm.ai/docs/providers) works. A workspace admin has to create the credential the first time.
 - A GitHub token with **Contents** and **Pull requests** write access to the target repo
 - Python 3.11+ for the scripts, and the [Render CLI](https://render.com/docs/cli) 2.34+ for local workflow runs
 
@@ -81,13 +85,13 @@ Local runs skip Workflows: the tasks run in your process, while the agent and th
 git clone https://github.com/jacobprall/openhands-render && cd openhands-render
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env   # fill in the four secrets
+cp .env.example .env   # fill in the secrets and TARGET_REPO
 
 python scripts/run_local.py --build-snapshot     # once, a few minutes
 python scripts/run_local.py examples/issues/01-word-count-hyphens.json --agent-only
 ```
 
-The example issues target [`examples/demo-app`](examples/demo-app), a tiny package with a real bug, inside this repo. Point `repo` in each issue at your fork first, so the pull requests land somewhere you own.
+The example issues target [`examples/demo-app`](examples/demo-app), a tiny package with a real bug, inside this repo. They leave `repo` blank on purpose. Set `TARGET_REPO=your-org/your-repo` in `.env` (or add a `repo` field to the issue JSON) so pull requests land on a repo you own. There is no built-in default; the scripts error if both are missing.
 
 `--agent-only` stops after `run_agent` and prints the diff, the summary and the cost. You'll see the agent's tool calls stream past as it works. Drop the flag to run the whole factory: verify, retry, pull request.
 
@@ -146,7 +150,9 @@ The name is a hash of `setup.sh` and `sandbox/requirements.txt`. Bump a version 
 [`sandbox/runner.py`](sandbox/runner.py) is the whole OpenHands integration:
 
 ```python
-llm = LLM(model=os.environ["LLM_MODEL"], api_key=SecretStr(os.environ["LLM_API_KEY"]),
+# LLM_API_KEY is unset when the host brokers the key. LiteLLM will not send a
+# request with api_key=None, so the runner passes a non-secret placeholder.
+llm = LLM(model=os.environ["LLM_MODEL"], api_key=SecretStr(os.environ.get("LLM_API_KEY") or "brokered"),
           base_url=os.environ.get("LLM_BASE_URL") or None, usage_id="agent")
 agent = get_default_agent(llm=llm, cli_mode=True)   # terminal, file editor, task tracker
 conversation = Conversation(agent=agent, workspace="/workspace/repo",
@@ -214,6 +220,8 @@ Each `factory` run gets its own instance and each agent its own sandbox. A faile
 }
 ```
 
+`repo` is the GitHub `owner/name` (or a github.com URL) the pull request should land on. You can omit it when `TARGET_REPO` is set in the environment; the issue's `repo` field wins when both are present. The example issues omit it, so you have to choose a target. The run fails with a clear error if neither is set.
+
 `verify` runs from `workdir` with a timeout. Leave it empty to skip verification and open the PR straight after the agent finishes.
 
 ## Configuration
@@ -223,11 +231,14 @@ Each `factory` run gets its own instance and each agent its own sandbox. A faile
 | `RENDER_API_KEY` | (required) | Creates and drives sandboxes from the workflow host |
 | `RENDER_WORKSPACE_ID` | (required) | The workspace sandboxes are created in |
 | `GITHUB_TOKEN` | (required) | Used by `open_pr` only |
-| `LLM_API_KEY` | (required) | Passed into agent sandboxes |
-| `LLM_MODEL` | `anthropic/claude-sonnet-5` | Any LiteLLM model string; also picks the LLM egress host |
-| `LLM_BASE_URL` | (none) | A gateway or proxy; becomes the only LLM host allowed |
+| `LLM_API_KEY` | (required) | Held on the host and brokered onto LLM requests; never enters a sandbox by default |
+| `LLM_MODEL` | `anthropic/claude-sonnet-5` | Any LiteLLM model string; also picks the LLM egress host and auth header |
+| `LLM_BASE_URL` | (none) | A gateway or proxy; becomes the only LLM host allowed, with `Authorization: Bearer` |
+| `LLM_KEY_IN_SANDBOX` | `false` | Fallback: put `LLM_API_KEY` in the agent sandbox env |
+| `TARGET_REPO` | (none) | Default `owner/name` when an issue has no `repo` field |
 | `SANDBOX_PLAN` | `2c-4g` | `1c-2g`, `2c-4g`, `4c-8g` or `8c-16g` |
 | `SANDBOX_IMAGE` | (none) | Use an imported image instead of the snapshot |
+| `SANDBOX_GROUP_ID` | (default group) | Pin sandboxes and the LLM credential to this group |
 | `MAX_ATTEMPTS` | `3` | Agent attempts per issue |
 | `MAX_ITERATIONS` | `100` | OpenHands steps per attempt |
 | `MAX_BUDGET_USD` | `3.0` | OpenHands LLM spend cap per attempt |
@@ -259,6 +270,7 @@ Each step logs one JSON line, and `factory` returns the totals:
 | [`sandbox/runner.py`](sandbox/runner.py) | One headless OpenHands run, inside the sandbox |
 | [`workflows/tasks.py`](workflows/tasks.py) | `run_agent`, `verify`, `open_pr`, `factory`, `factory_many` |
 | [`workflows/sandbox.py`](workflows/sandbox.py) | Create, exec, copy and terminate helpers, and the snapshot cache |
+| [`workflows/credentials.py`](workflows/credentials.py) | Create or update the sandbox-group credential that injects the LLM key |
 | [`workflows/config.py`](workflows/config.py) | Settings, egress allow-lists and prices. Start here to tune it. |
 | [`workflows/github.py`](workflows/github.py) | Branch push and pull request, on the host |
 | [`scripts/run_local.py`](scripts/run_local.py) | One issue end to end without deploying |
@@ -279,6 +291,7 @@ The tests cover the issue format, egress lists, cost math, the factory's retry a
 
 These parts are written against the SDK source and docs, but haven't run against a live Render workspace or a real model yet:
 
+- Credential brokering: creating the group credential, injection onto live LLM requests, and whether Render overwrites a header LiteLLM already set with the placeholder key.
 - `setup.sh` on the default sandbox image: whether git is preinstalled, and how long the `uv` Python install and SDK install take.
 - One `exec` stream held open for a long agent run. The docs list no per-command limit.
 - `git` on the Workflows Python runtime, which `open_pr` and private-repo cloning need. The [Sandcastle example](https://github.com/render-examples/sandcastle-workflows) clones on its workflow host, which suggests it's there.
@@ -293,9 +306,7 @@ OpenHands V1 plugs into execution environments through its **Workspace** abstrac
 - on enter, create a sandbox from the agent server image or a snapshot, start `openhands-agent-server --host 0.0.0.0 --port 8000` with `exec`, set the idle timeout to 0, and expose port 8000 on a public URL
 - on exit, terminate the sandbox or snapshot it to resume later, mapping `pause()` and `resume()` to sandbox suspend and resume
 
-That moves the agent loop out of the sandbox, so the LLM key never enters it. It needs sandbox **Public URLs**, which haven't shipped yet. The plan is to upstream it as `openhands-workspace[render]` once they do.
-
-Sandbox credential brokering is the other route to the same goal. The `render` SDK already has a `sandboxes.credentials` client that injects a secret into matching outbound requests, so code in the sandbox never sees it. Pointing it at the LLM provider's API host would keep the key out of Phase 1 sandboxes too. This guide hasn't tried that yet.
+That would move the agent loop out of the sandbox entirely (today the loop still runs there; only the key is kept out, via credential brokering). It needs sandbox **Public URLs**, which haven't shipped yet. The plan is to upstream it as `openhands-workspace[render]` once they do.
 
 ### Agent Canvas backend on a Render web service
 

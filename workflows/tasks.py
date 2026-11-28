@@ -24,6 +24,7 @@ from pathlib import Path
 from render import RenderAsync, Retry, TaskContext, Workflows
 
 from workflows import config, github
+from workflows.credentials import ensure_llm_credential
 from workflows.issues import Issue, parse_issue
 from workflows.sandbox import Sandbox, ensure_snapshot
 
@@ -40,8 +41,10 @@ app = Workflows(
 
 @app.task(timeout_seconds=1_800)
 async def prepare_environment(ctx: TaskContext) -> str:
-    """Build the sandbox snapshot if this version of sandbox/ doesn't have one yet."""
-    return await ensure_snapshot(RenderAsync())
+    """Build the sandbox snapshot and set up LLM key brokering, if needed."""
+    client = RenderAsync()
+    await ensure_llm_credential(client, rotate=True)
+    return await ensure_snapshot(client)
 
 
 # Agent runs cost tokens, so Workflows retries them once, for infrastructure
@@ -71,11 +74,13 @@ async def run_agent(
             # The host clones with its token; the copy that goes in has no credentials.
             github.clone(spec.repo, spec.base, tmpdir / "repo", github.token())
 
+        await ensure_llm_credential(client, rotate=False)
         box = await Sandbox.create(
             client,
             name=f"openhands-{spec.id}"[:64],
             egress=config.agent_egress(),
-            # The agent loop runs in the sandbox, so the LLM key has to be here.
+            # Default: the LLM key is brokered onto outbound requests and is
+            # not in this env. LLM_KEY_IN_SANDBOX=true puts it here instead.
             # Nothing else is: no Render key, no GitHub token.
             env=_llm_env(),
             timeout_seconds=config.AGENT_SANDBOX_TIMEOUT_SECONDS,
@@ -252,12 +257,15 @@ async def factory_many(ctx: TaskContext, issues: list[dict], concurrency: int = 
 
 
 def _llm_env() -> dict[str, str]:
-    key = os.environ.get("LLM_API_KEY", "")
-    if not key:
-        raise RuntimeError("LLM_API_KEY is not set on the workflow service")
-    env = {"LLM_API_KEY": key, "LLM_MODEL": config.LLM_MODEL, "OPENHANDS_SUPPRESS_BANNER": "1"}
+    """Sandbox environment. The real LLM key is included only on the fallback path."""
+    env = {"LLM_MODEL": config.LLM_MODEL, "OPENHANDS_SUPPRESS_BANNER": "1"}
     if config.LLM_BASE_URL:
         env["LLM_BASE_URL"] = config.LLM_BASE_URL
+    if config.key_in_sandbox():
+        env["LLM_API_KEY"] = config.llm_api_key()
+        env["LLM_AUTH_MODE"] = "env"
+    else:
+        env["LLM_AUTH_MODE"] = "brokered"
     return env
 
 

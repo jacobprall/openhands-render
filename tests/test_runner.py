@@ -119,3 +119,10 @@ def test_agent_crash_still_reports(origin, work, monkeypatch):
     summary = json.loads((work / "out" / "summary.json").read_text())
     assert "LLM said no" in summary["error"]
     assert summary["diff_bytes"] == 0
+
+
+def test_resolved_llm_key_is_a_placeholder_when_brokered(monkeypatch):
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    assert runner.resolved_llm_key() == "brokered"
+    monkeypatch.setenv("LLM_API_KEY", "sk-real")
+    assert runner.resolved_llm_key() == "sk-real"

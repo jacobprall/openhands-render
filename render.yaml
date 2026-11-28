@@ -16,7 +16,9 @@ services:
       # GitHub: pushes branches and opens pull requests from open_pr. Never enters a sandbox.
       - key: GITHUB_TOKEN
         sync: false
-      # LLM provider key. Passed into agent sandboxes, where the agent loop runs.
+      # LLM provider key. Stays on the host and is brokered onto outbound
+      # requests to the LLM host; it never enters a sandbox by default.
+      # Set LLM_KEY_IN_SANDBOX=true to pass it in as a fallback.
       - key: LLM_API_KEY
         sync: false
       - key: LLM_MODEL

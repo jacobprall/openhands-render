@@ -140,13 +140,27 @@ async def test_verify_without_a_command_is_skipped():
     assert result["ok"] and result["skipped"]
 
 
-def test_llm_env_carries_only_llm_settings(monkeypatch):
+def test_llm_env_default_does_not_carry_the_key(monkeypatch):
     monkeypatch.setenv("LLM_API_KEY", "sk-test")
     monkeypatch.setenv("GITHUB_TOKEN", "ghp_x")
     monkeypatch.setenv("RENDER_API_KEY", "rnd_x")
+    monkeypatch.delenv("LLM_KEY_IN_SANDBOX", raising=False)
+    env = tasks._llm_env()
+    assert "LLM_API_KEY" not in env
+    assert env["LLM_AUTH_MODE"] == "brokered"
+    assert env["LLM_MODEL"]
+    assert "sk-test" not in env.values()
+    assert "ghp_x" not in env.values() and "rnd_x" not in env.values()
+
+
+def test_llm_env_fallback_puts_the_key_in_the_sandbox(monkeypatch):
+    monkeypatch.setenv("LLM_API_KEY", "sk-test")
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_x")
+    monkeypatch.setenv("LLM_KEY_IN_SANDBOX", "true")
     env = tasks._llm_env()
     assert env["LLM_API_KEY"] == "sk-test"
-    assert "ghp_x" not in env.values() and "rnd_x" not in env.values()
+    assert env["LLM_AUTH_MODE"] == "env"
+    assert "ghp_x" not in env.values()
 
 
 def test_pr_body_lists_files_and_cost():

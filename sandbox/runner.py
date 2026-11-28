@@ -12,8 +12,9 @@ back out:
     /workspace/out/diff.patch     every change the agent made, against the base commit
     /workspace/out/summary.json   status, final message, LLM cost and tokens, timings
 
-LLM_API_KEY, LLM_MODEL and optionally LLM_BASE_URL come from the sandbox env.
-No GitHub token is ever present here.
+LLM_MODEL and optionally LLM_BASE_URL come from the sandbox env. LLM_API_KEY
+is present only when the host has opted into LLM_KEY_IN_SANDBOX; the default
+path brokers the real key outside the sandbox. No GitHub token is ever present here.
 """
 
 from __future__ import annotations
@@ -31,6 +32,14 @@ OUT = WORK / "out"
 
 # Paths OpenHands or tooling may create that never belong in a pull request.
 DIFF_EXCLUDES = [":(exclude).openhands", ":(exclude).openhands/**"]
+
+# Used when the host brokers the real key and LLM_API_KEY is unset in the sandbox.
+PLACEHOLDER_LLM_KEY = "brokered"
+
+
+def resolved_llm_key() -> str:
+    """The key passed to OpenHands. A placeholder is not a credential."""
+    return os.environ.get("LLM_API_KEY") or PLACEHOLDER_LLM_KEY
 
 
 def git(*args: str, cwd: Path | None = None) -> str:
@@ -92,9 +101,14 @@ def run_agent(job: dict) -> dict:
     from openhands.tools.preset.default import get_default_agent
     from pydantic import SecretStr
 
+    # When the host brokers the key, LLM_API_KEY is unset here. LiteLLM
+    # refuses to send a request with api_key=None, so we pass a non-secret
+    # placeholder; Render is expected to set the real auth header on the way
+    # out. Whether it overwrites a header LiteLLM already set has not been
+    # verified against a live workspace.
     llm = LLM(
         model=os.environ["LLM_MODEL"],
-        api_key=SecretStr(os.environ["LLM_API_KEY"]),
+        api_key=SecretStr(resolved_llm_key()),
         base_url=os.environ.get("LLM_BASE_URL") or None,
         usage_id="agent",
     )

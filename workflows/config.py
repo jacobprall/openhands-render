@@ -20,6 +20,11 @@ VERIFY_SANDBOX_TIMEOUT_SECONDS = int(os.environ.get("VERIFY_SANDBOX_TIMEOUT_SECO
 # built. Leave empty to use the default base image plus a snapshot.
 SANDBOX_IMAGE = os.environ.get("SANDBOX_IMAGE", "")
 
+# Pin sandboxes and the LLM credential to this group. Empty uses the workspace
+# default. Credentials apply to every sandbox in the group, so a dedicated
+# group is safer if the workspace runs other workloads too.
+SANDBOX_GROUP_ID = os.environ.get("SANDBOX_GROUP_ID", "")
+
 # Python interpreter in the sandbox environment (setup.sh and the Dockerfile
 # both install the OpenHands SDK into this virtualenv).
 SANDBOX_PYTHON = "/opt/openhands/bin/python"
@@ -32,6 +37,14 @@ WORK_DIR = "/workspace"
 # Any LiteLLM model string, like anthropic/claude-sonnet-5 or openai/gpt-5.
 LLM_MODEL = os.environ.get("LLM_MODEL", "anthropic/claude-sonnet-5")
 LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "")
+
+# Stable id of the sandbox-group credential that injects LLM_API_KEY into
+# outbound requests to the LLM host. The API never returns the secret value.
+LLM_CREDENTIAL_ID = "openhands-llm"
+
+# LiteLLM refuses to send a request when api_key is None, so the runner passes
+# this non-secret placeholder when the real key is brokered and not in the env.
+LLM_PLACEHOLDER_KEY = "brokered"
 
 # Per-attempt limits passed to OpenHands' Conversation.
 MAX_ITERATIONS = int(os.environ.get("MAX_ITERATIONS", "100"))
@@ -69,12 +82,14 @@ LLM_PROVIDER_HOSTS = {
 }
 
 
-def llm_hosts(model: str, base_url: str = "") -> list[str]:
+def llm_hosts(model: str | None = None, base_url: str | None = None) -> list[str]:
     """The hosts the agent's LLM calls need, derived from the model string.
 
     A base URL (a LiteLLM proxy, a gateway, an OpenAI-compatible server) wins,
     because then that host is the only one the SDK talks to.
     """
+    model = LLM_MODEL if model is None else model
+    base_url = LLM_BASE_URL if base_url is None else base_url
     if base_url:
         host = urlparse(base_url).hostname
         if not host:
@@ -99,7 +114,7 @@ def extra_hosts() -> list[str]:
     return [h.strip() for h in raw.split(",") if h.strip()]
 
 
-def agent_egress(model: str = LLM_MODEL, base_url: str = LLM_BASE_URL) -> list[str]:
+def agent_egress(model: str | None = None, base_url: str | None = None) -> list[str]:
     """Agent sandbox: GitHub (clone), the LLM provider, package registries."""
     return _dedupe(GITHUB_HOSTS + llm_hosts(model, base_url) + REGISTRY_HOSTS + extra_hosts())
 
@@ -111,6 +126,72 @@ def verify_egress() -> list[str]:
 
 def _dedupe(hosts: list[str]) -> list[str]:
     return list(dict.fromkeys(hosts))
+
+
+# How each known provider authenticates. A custom LLM_BASE_URL is treated as an
+# OpenAI-compatible gateway (Authorization: Bearer), which is also how LiteLLM
+# talks to a proxy in front of Anthropic when the key isn't an sk-ant- key.
+BEARER = ("Authorization", "Bearer ${SECRET}")
+LLM_PROVIDER_AUTH = {
+    "anthropic": ("x-api-key", None),
+    "openai": BEARER,
+    "gemini": ("x-goog-api-key", None),
+    "mistral": BEARER,
+    "deepseek": BEARER,
+    "openrouter": BEARER,
+    "groq": BEARER,
+}
+
+
+def key_in_sandbox() -> bool:
+    """True when the operator has opted out of credential brokering."""
+    return os.environ.get("LLM_KEY_IN_SANDBOX", "").lower() in {"1", "true", "yes", "on"}
+
+
+def llm_api_key() -> str:
+    key = os.environ.get("LLM_API_KEY", "")
+    if not key:
+        raise RuntimeError("LLM_API_KEY is not set on the workflow service")
+    return key
+
+
+def target_repo() -> str:
+    """Default GitHub repo (owner/name) when an issue doesn't set repo itself."""
+    return os.environ.get("TARGET_REPO", "").strip()
+
+
+def llm_provider(model: str | None = None, base_url: str | None = None) -> str:
+    """Provider key used to pick an auth header. 'gateway' if LLM_BASE_URL is set."""
+    model = LLM_MODEL if model is None else model
+    base_url = LLM_BASE_URL if base_url is None else base_url
+    if base_url:
+        return "gateway"
+    prefix = model.split("/", 1)[0] if "/" in model else ""
+    if prefix in LLM_PROVIDER_HOSTS:
+        return prefix
+    if model.startswith(("gpt-", "o1", "o3", "o4")):
+        return "openai"
+    if model.startswith("claude"):
+        return "anthropic"
+    raise ValueError(
+        f"Can't tell how to authenticate model {model!r}. Set LLM_BASE_URL, or set "
+        "LLM_KEY_IN_SANDBOX=true to pass the key into the sandbox env."
+    )
+
+
+def llm_injection(model: str | None = None, base_url: str | None = None):
+    """CredentialInjection for the LLM host, or a ValueError if we can't broker it.
+
+    Imported lazily so this module stays importable without the Render SDK
+    (the issue parser and config tests don't need it).
+    """
+    from render.sandbox import CredentialInjection
+
+    model = LLM_MODEL if model is None else model
+    base_url = LLM_BASE_URL if base_url is None else base_url
+    provider = llm_provider(model, base_url)
+    header, template = BEARER if provider == "gateway" else LLM_PROVIDER_AUTH[provider]
+    return CredentialInjection(type="header", name=header, template=template)
 
 
 # --- Cost --------------------------------------------------------------------

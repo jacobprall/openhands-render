@@ -1,5 +1,4 @@
 {
-  "repo": "jacobprall/openhands-render",
   "base": "main",
   "workdir": "examples/demo-app",
   "id": "slugify-unicode",

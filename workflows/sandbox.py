@@ -50,6 +50,23 @@ def snapshot_name() -> str:
     return f"openhands-env-{digest.hexdigest()[:12]}"
 
 
+async def sandbox_group_id(client: RenderAsync) -> str:
+    """The group sandboxes and the LLM credential share.
+
+    SANDBOX_GROUP_ID wins when set; otherwise the workspace default group.
+    Credentials apply to every sandbox in the group, so agent and verify
+    sandboxes must use the same one, and so must the snapshot.
+    """
+    override = os.environ.get("SANDBOX_GROUP_ID") or config.SANDBOX_GROUP_ID
+    if override:
+        return override
+    groups = await client.sandboxes.list_groups()
+    default = next((g for g in groups.groups if g.is_default), None)
+    if default is None:
+        raise RuntimeError("This workspace has no default sandbox group. Set SANDBOX_GROUP_ID.")
+    return default.id
+
+
 @dataclass
 class ExecResult:
     exit_code: int | None
@@ -96,6 +113,7 @@ class Sandbox:
             if config.SANDBOX_IMAGE
             else {"snapshot_name": snapshot_name()}
         )
+        group_id = await sandbox_group_id(client)
         sandbox = await client.sandboxes.create(
             name=name,
             plan=plan,
@@ -105,6 +123,7 @@ class Sandbox:
             idle_timeout_seconds=0,
             network_policy=network_policy(egress),
             env=env or {},
+            sandbox_group_id=group_id,
             wait=SandboxWaitOptions(timeout_seconds=180),
             **source,
         )
@@ -173,12 +192,9 @@ class Sandbox:
 
 async def find_snapshot(client: RenderAsync, name: str) -> str | None:
     """Return the id of an available snapshot called `name` in the default group."""
-    groups = await client.sandboxes.list_groups()
-    default = next((g for g in groups.groups if g.is_default), None)
-    if default is None:
-        return None
+    group_id = await sandbox_group_id(client)
     page = await client.sandboxes.snapshots.list(
-        sandbox_group_id=default.id, status="available", limit=100
+        sandbox_group_id=group_id, status="available", limit=100
     )
     return next((s.id for s in page.snapshots if s.name == name), None)
 
@@ -196,6 +212,7 @@ async def ensure_snapshot(client: RenderAsync) -> str:
         return name
 
     log.info("building snapshot %s (takes a few minutes, once)", name)
+    group_id = await sandbox_group_id(client)
     sandbox = await client.sandboxes.create(
         name="openhands-env-build",
         plan=config.SANDBOX_PLAN,
@@ -204,6 +221,7 @@ async def ensure_snapshot(client: RenderAsync) -> str:
         # Debian mirrors, the Python downloads uv fetches, and PyPI, so it gets
         # open egress. Agent and verify sandboxes always use an allow-list.
         network_policy="allow-all",
+        sandbox_group_id=group_id,
         wait=SandboxWaitOptions(timeout_seconds=180),
     )
     async with Sandbox(client, sandbox.id, config.SANDBOX_PLAN) as box:

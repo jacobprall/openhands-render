@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -28,12 +29,28 @@ def test_env_example_covers_every_blueprint_key():
         assert var["key"] in example
 
 
-def test_example_issues_parse():
+def test_example_issues_parse(monkeypatch):
     import json
 
     from workflows.issues import parse_issue
 
     files = sorted((ROOT / "examples" / "issues").glob("*.json"))
     assert files
+    monkeypatch.delenv("TARGET_REPO", raising=False)
     for path in files:
-        parse_issue(json.loads(path.read_text()))
+        data = json.loads(path.read_text())
+        assert "repo" not in data  # left blank; the user chooses the target
+        with pytest.raises(ValueError, match="TARGET_REPO"):
+            parse_issue(data)
+        monkeypatch.setenv("TARGET_REPO", "acme/widgets")
+        issue = parse_issue(data)
+        assert issue.repo == "acme/widgets"
+        monkeypatch.delenv("TARGET_REPO")
+
+
+def test_blueprint_comments_describe_brokering():
+    text = (ROOT / "render.yaml").read_text()
+    preamble = text.split("- key: LLM_API_KEY", 1)[0]
+    assert "brokered" in preamble.lower()
+    assert "never enters a sandbox" in preamble.lower()
+    assert "Passed into agent sandboxes" not in preamble

@@ -51,9 +51,18 @@ def normalize_repo(repo: str) -> str:
 
 
 def parse_issue(data: dict) -> Issue:
-    missing = [key for key in ("repo", "title", "task") if not data.get(key)]
+    missing = [key for key in ("title", "task") if not data.get(key)]
     if missing:
         raise ValueError(f"issue is missing {', '.join(missing)}")
+    from workflows.config import target_repo
+
+    repo = (data.get("repo") or target_repo() or "").strip()
+    if not repo:
+        raise ValueError(
+            "No target repo. Set 'repo' in the issue JSON (owner/name) or the "
+            "TARGET_REPO environment variable. The example issues leave this blank "
+            "on purpose so pull requests don't land on a repo you didn't choose."
+        )
     workdir = (data.get("workdir") or ".").strip("/") or "."
     if workdir.startswith("..") or "/../" in f"/{workdir}/":
         raise ValueError(f"workdir must stay inside the repo, got {workdir!r}")
@@ -62,7 +71,7 @@ def parse_issue(data: dict) -> Issue:
     if unknown:
         raise ValueError(f"unknown issue fields: {', '.join(sorted(unknown))}")
     return Issue(
-        repo=normalize_repo(data["repo"]),
+        repo=normalize_repo(repo),
         title=data["title"].strip(),
         task=data["task"],
         base=data.get("base") or "main",
