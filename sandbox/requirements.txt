@@ -1,0 +1,4 @@
+# Installed into /opt/openhands inside the sandbox by setup.sh or the Dockerfile.
+# OpenHands moves fast: pin, and bump deliberately.
+openhands-sdk==1.64.1
+openhands-tools==1.64.1
