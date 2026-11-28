@@ -1,0 +1,29 @@
+# One workflow service. Its tasks (workflows/tasks.py) create the sandboxes.
+# Click "Deploy to Render" in the README, or create a Blueprint from your fork.
+services:
+  - type: workflow
+    name: openhands-render # the workflow slug: tasks are openhands-render/factory, ...
+    runtime: python
+    region: oregon # required for workflows; Sandboxes also run in Oregon only
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m workflows.main
+    envVars:
+      # Render: creates and drives sandboxes. Never enters a sandbox.
+      - key: RENDER_API_KEY
+        sync: false
+      - key: RENDER_WORKSPACE_ID
+        sync: false
+      # GitHub: pushes branches and opens pull requests from open_pr. Never enters a sandbox.
+      - key: GITHUB_TOKEN
+        sync: false
+      # LLM provider key. Passed into agent sandboxes, where the agent loop runs.
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_MODEL
+        value: anthropic/claude-sonnet-5
+      - key: SANDBOX_PLAN
+        value: 2c-4g
+      - key: MAX_ATTEMPTS
+        value: "3"
+      - key: MAX_BUDGET_USD
+        value: "3.0"

@@ -1,0 +1,4 @@
+# Workflow service (the host). The OpenHands SDK is not here: it runs in the
+# sandbox, from sandbox/requirements.txt.
+render==1.11.0
+httpx==0.29.0
