@@ -17,5 +17,9 @@ line-length = 100
 target-version = "py311"
 extend-exclude = ["examples/demo-app"]
 
+[tool.ruff.format]
+# Keep the README's code excerpts compact; they're illustrations, not modules.
+exclude = ["*.md"]
+
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM"]
