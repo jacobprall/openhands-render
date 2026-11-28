@@ -1,0 +1,9 @@
+{
+  "repo": "jacobprall/openhands-render",
+  "base": "main",
+  "workdir": "examples/demo-app",
+  "id": "slugify-unicode",
+  "title": "slugify drops accented letters",
+  "task": "`textkit.slugify(\"Cr\u00e8me br\u00fbl\u00e9e\")` returns \"cr-me-br-l-e\". Accented Latin letters should be transliterated to ASCII (\"creme-brulee\") using only the standard library. Characters with no ASCII equivalent can be dropped. Add tests.",
+  "verify": "python3.12 -m venv /tmp/venv && /tmp/venv/bin/pip install -q -e '.[test]' && /tmp/venv/bin/pytest -q"
+}

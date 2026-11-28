@@ -1,0 +1,15 @@
+[project]
+name = "textkit"
+version = "0.1.0"
+description = "Demo target for OpenHands on Render"
+requires-python = ">=3.11"
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["textkit"]

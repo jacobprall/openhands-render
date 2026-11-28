@@ -1,0 +1,9 @@
+{
+  "repo": "jacobprall/openhands-render",
+  "base": "main",
+  "workdir": "examples/demo-app",
+  "id": "reading-time",
+  "title": "Add reading_time()",
+  "task": "Add `textkit.reading_time(text: str, wpm: int = 200) -> int` that returns the estimated reading time in whole minutes, rounded up, with a minimum of 1 for non-empty text and 0 for empty text. Reuse `word_count`. Export it from the package, and add tests including the boundaries (exactly 200 words, 201 words, empty text, invalid wpm raises ValueError).",
+  "verify": "python3.12 -m venv /tmp/venv && /tmp/venv/bin/pip install -q -e '.[test]' && /tmp/venv/bin/pytest -q"
+}

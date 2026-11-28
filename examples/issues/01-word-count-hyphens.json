@@ -1,0 +1,9 @@
+{
+  "repo": "jacobprall/openhands-render",
+  "base": "main",
+  "workdir": "examples/demo-app",
+  "id": "word-count-hyphens",
+  "title": "word_count splits hyphenated words and contractions",
+  "task": "`textkit.word_count` counts \"state-of-the-art\" as four words and \"don't\" as two. Hyphenated words and contractions should count as one word each. Fix it and add tests for both cases, plus one for words separated by an em dash (\"yes\u2014no\" is two words).",
+  "verify": "python3.12 -m venv /tmp/venv && /tmp/venv/bin/pip install -q -e '.[test]' && /tmp/venv/bin/pytest -q"
+}
