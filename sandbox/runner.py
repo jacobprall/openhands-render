@@ -103,9 +103,8 @@ def run_agent(job: dict) -> dict:
 
     # When the host brokers the key, LLM_API_KEY is unset here. LiteLLM
     # refuses to send a request with api_key=None, so we pass a non-secret
-    # placeholder; Render is expected to set the real auth header on the way
-    # out. Whether it overwrites a header LiteLLM already set has not been
-    # verified against a live workspace.
+    # placeholder; Render sets the real auth header on the way out and
+    # overwrites the one LiteLLM sends (verified live against Anthropic).
     llm = LLM(
         model=os.environ["LLM_MODEL"],
         api_key=SecretStr(resolved_llm_key()),

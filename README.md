@@ -301,18 +301,18 @@ The tests cover the issue format, egress lists, cost math, the factory's retry a
 
 ### Verified against live services
 
-Tested end to end in November 2026 ([#2](https://github.com/jacobprall/openhands-render/issues/2)), with the tasks running on the local Workflows server (`render workflows dev`) and the agents and tests in real sandboxes:
+Tested end to end in November 2026 ([#2](https://github.com/jacobprall/openhands-render/issues/2)), against real sandboxes and a deployed workflow service:
 
 - `setup.sh` on the default image, the snapshot, and sandboxes starting from it.
+- **Credential brokering.** `prepare_environment` created the `openhands-llm` credential (`x-api-key` for `api.anthropic.com`). From inside a sandbox, a request carrying the placeholder, a wrong key or no key header all got `200`, so Render sets the header itself and overwrites whatever LiteLLM sent. A full agent run worked in this default mode. The sandbox env had no `LLM_API_KEY`, and the key was in no log, diff, summary or pull request.
 - One `exec` stream held open for 7 minutes, including 3 minutes of silence and a 150 KB burst, with no lost output.
 - The egress allow-list: GitHub, PyPI, npm and the LLM host get through; other hosts and plain HTTP fail.
+- A deployed workflow service (created with `render workflows create`, using the same settings as `render.yaml`): all six tasks register, `git` works on the Python runtime, and `scripts/trigger.py` ran `factory` through to a pull request.
 - `factory` and `factory_many` opening pull requests, the verify-feedback retry, `open_pr` updating an existing pull request on a rerun, and every sandbox terminated afterward.
-- With `LLM_KEY_IN_SANDBOX=true`, the key is in the agent sandbox env only: it isn't written to files in the sandbox, the logs, the diff or the pull request.
+- The Workflows-level retry: a task that raised was run again twice (three attempts, with backoff) before it was marked failed.
+- With `LLM_KEY_IN_SANDBOX=true`, the key is in the agent sandbox env only, not in files, logs, diffs or pull requests.
 
-Not yet verified:
-
-- Credential brokering. Creating the group credential returned `403 forbidden` for a non-admin API key, so injection onto live LLM requests, and whether Render overwrites the header LiteLLM sets from the placeholder key, are untested. Have a workspace admin run `prepare_environment` once.
-- A deployed workflow service, including `git` on the Workflows Python runtime, which `open_pr` and private-repo cloning need. Creating a workflow needs permission to create services in the workspace.
+Not exercised: applying `render.yaml` as a Blueprint from the Dashboard. The Blueprint passes `render blueprints validate`, but the Render API can't apply one.
 
 ## Next
 
