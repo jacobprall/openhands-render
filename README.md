@@ -73,7 +73,8 @@ It's small on purpose: about 1,100 lines of commented Python across a handful of
 You need:
 
 - A Render workspace with [Sandboxes](https://render.com/docs/sandboxes) enabled, a Render API key and your workspace ID (`tea-...`)
-- An LLM provider key. The default model is `anthropic/claude-sonnet-5`. Any [LiteLLM model string](https://docs.litellm.ai/docs/providers) works. A workspace admin has to create the credential the first time.
+- An LLM provider key. The default model is `anthropic/claude-sonnet-5`. Any [LiteLLM model string](https://docs.litellm.ai/docs/providers) works. A workspace admin has to create the credential the first time: with a non-admin API key, `prepare_environment` fails with `403 forbidden`. Ask an admin to run `python scripts/run_local.py --build-snapshot` once, or set `LLM_KEY_IN_SANDBOX=true` to skip brokering.
+- In a shared workspace, a sandbox group used only for this project (`SANDBOX_GROUP_ID`), because the LLM credential applies to every sandbox in its group
 - A GitHub token with **Contents** and **Pull requests** write access to the target repo
 - Python 3.11+ for the scripts, and the [Render CLI](https://render.com/docs/cli) 2.34+ for local workflow runs
 
@@ -252,8 +253,19 @@ Each `factory` run gets its own instance and each agent its own sandbox. A faile
 Each step logs one JSON line, and `factory` returns the totals:
 
 ```json
-{"event": "cost", "step": "run_agent", "issue": "word-count-hyphens", "llm_usd": 0.41, "sandbox_usd_max": 0.0187, "sandbox_seconds": 213.0, "status": "finished"}
+{"event": "cost", "step": "run_agent", "issue": "word-count-hyphens", "llm_usd": 0.061788, "sandbox_usd_max": 0.002558, "sandbox_seconds": 29.1, "status": "finished"}
 ```
+
+Measured on a live workspace (November 2026, `anthropic/claude-sonnet-5`, `2c-4g` sandboxes, Oregon):
+
+| Run | Wall time | LLM | Sandboxes (upper bound) |
+| --- | --- | --- | --- |
+| Build the snapshot (once) | 26 s | $0 | < $0.01 |
+| `factory`, one example issue (agent 29 s, verify 6 s, PR) | 43 s | $0.06 | $0.003 |
+| `factory_many`, three examples plus one more, concurrency 4 | 89 s | $0.22 total | $0.015 total |
+| `factory` where verify fails once and the retry passes | 100 s | $0.06 | $0.007 |
+
+A sandbox starts from the snapshot in about 1.5 s. The example issues are small on purpose; a real issue on a real codebase takes more turns and costs more.
 
 - **LLM:** usually most of the bill. `llm_usd` is OpenHands' own accounting from LiteLLM's price table. `MAX_BUDGET_USD` and `MAX_ITERATIONS` cap each attempt and `MAX_ATTEMPTS` caps the retries, so the worst case per issue is about `MAX_ATTEMPTS × MAX_BUDGET_USD`.
 - **Sandboxes:** at the [published beta prices](https://render.com/docs/sandboxes-limits), CPU is $0.12 per CPU-hour of actual use and memory $0.019 per GB-hour provisioned. A `2c-4g` sandbox costs at most about $0.32 an hour. `sandbox_usd_max` assumes full CPU use, so it's an upper bound. Sandbox billing is new, so check your invoice against it.
@@ -287,15 +299,20 @@ ruff check . && ruff format --check .
 
 The tests cover the issue format, egress lists, cost math, the factory's retry and fan-out logic, the GitHub push and PR calls, and the runner's clone-diff-summary path against local git repos. [`tests/test_openhands_sdk.py`](tests/test_openhands_sdk.py) also runs `runner.py` end to end with the real OpenHands SDK and a scripted local LLM. It needs Python 3.12+ and `pip install -r sandbox/requirements.txt`, and skips otherwise.
 
-### Not yet verified against live services
+### Verified against live services
 
-These parts are written against the SDK source and docs, but haven't run against a live Render workspace or a real model yet:
+Tested end to end in November 2026 ([#2](https://github.com/jacobprall/openhands-render/issues/2)), with the tasks running on the local Workflows server (`render workflows dev`) and the agents and tests in real sandboxes:
 
-- Credential brokering: creating the group credential, injection onto live LLM requests, and whether Render overwrites a header LiteLLM already set with the placeholder key.
-- `setup.sh` on the default sandbox image: whether git is preinstalled, and how long the `uv` Python install and SDK install take.
-- One `exec` stream held open for a long agent run. The docs list no per-command limit.
-- `git` on the Workflows Python runtime, which `open_pr` and private-repo cloning need. The [Sandcastle example](https://github.com/render-examples/sandcastle-workflows) clones on its workflow host, which suggests it's there.
-- Real end-to-end cost and duration numbers for the example issues.
+- `setup.sh` on the default image, the snapshot, and sandboxes starting from it.
+- One `exec` stream held open for 7 minutes, including 3 minutes of silence and a 150 KB burst, with no lost output.
+- The egress allow-list: GitHub, PyPI, npm and the LLM host get through; other hosts and plain HTTP fail.
+- `factory` and `factory_many` opening pull requests, the verify-feedback retry, `open_pr` updating an existing pull request on a rerun, and every sandbox terminated afterward.
+- With `LLM_KEY_IN_SANDBOX=true`, the key is in the agent sandbox env only: it isn't written to files in the sandbox, the logs, the diff or the pull request.
+
+Not yet verified:
+
+- Credential brokering. Creating the group credential returned `403 forbidden` for a non-admin API key, so injection onto live LLM requests, and whether Render overwrites the header LiteLLM sets from the placeholder key, are untested. Have a workspace admin run `prepare_environment` once.
+- A deployed workflow service, including `git` on the Workflows Python runtime, which `open_pr` and private-repo cloning need. Creating a workflow needs permission to create services in the workspace.
 
 ## Next
 
