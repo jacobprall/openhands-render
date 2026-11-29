@@ -258,7 +258,13 @@ async def factory_many(ctx: TaskContext, issues: list[dict], concurrency: int = 
 
 def _llm_env() -> dict[str, str]:
     """Sandbox environment. The real LLM key is included only on the fallback path."""
-    env = {"LLM_MODEL": config.LLM_MODEL, "OPENHANDS_SUPPRESS_BANNER": "1"}
+    env = {
+        "LLM_MODEL": config.LLM_MODEL,
+        "OPENHANDS_SUPPRESS_BANNER": "1",
+        # LiteLLM fetches its price list from raw.githubusercontent.com on
+        # import. The egress allow-list blocks that host, so use the bundled copy.
+        "LITELLM_LOCAL_MODEL_COST_MAP": "True",
+    }
     if config.LLM_BASE_URL:
         env["LLM_BASE_URL"] = config.LLM_BASE_URL
     if config.key_in_sandbox():

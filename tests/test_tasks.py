@@ -149,6 +149,8 @@ def test_llm_env_default_does_not_carry_the_key(monkeypatch):
     assert "LLM_API_KEY" not in env
     assert env["LLM_AUTH_MODE"] == "brokered"
     assert env["LLM_MODEL"]
+    # The allow-list blocks LiteLLM's price-list fetch; it must use the bundled map.
+    assert env["LITELLM_LOCAL_MODEL_COST_MAP"] == "True"
     assert "sk-test" not in env.values()
     assert "ghp_x" not in env.values() and "rnd_x" not in env.values()
 
