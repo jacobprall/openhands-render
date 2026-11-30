@@ -21,6 +21,10 @@ services:
       # Set LLM_KEY_IN_SANDBOX=true to pass it in as a fallback.
       - key: LLM_API_KEY
         sync: false
+      # GitHub repo (owner/name) for issues that don't set "repo", including
+      # the examples. Pull requests land here, so pick a repo you own.
+      - key: TARGET_REPO
+        sync: false
       - key: LLM_MODEL
         value: anthropic/claude-sonnet-5
       - key: SANDBOX_PLAN
